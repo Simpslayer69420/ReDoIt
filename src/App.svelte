@@ -1,10 +1,11 @@
 <script lang="ts">
   import type { Event } from 'nostr-tools/pure';
   import { extensionSigner, createKey, importKey, savedSigner, forgetKey, type Signer } from './lib/auth';
-  import { watchPosts, publishPost } from './lib/forum';
+  import { watchPosts, publishPost, watchModeration, publishModeration, type Decision } from './lib/forum';
   import Thread from './Thread.svelte';
 
   const COMMUNITY = 'nostrforumtest'; // change to something of your own (lowercase)
+  const MODERATORS: string[] = []; // paste public keys here, e.g. ['3bf0c6...']
 
   let signer = $state.raw<Signer | null>(savedSigner());
   let relayText = $state('wss://relay.damus.io\nwss://nos.lol');
@@ -16,6 +17,27 @@
   let status = $state('');
   let busy = $state(false);
   let openId = $state('');
+  let decisions = $state.raw(new Map<string, Decision>());
+
+  let isMod = $derived(signer !== null && MODERATORS.includes(signer.pubkey));
+  let visiblePosts = $derived(posts.filter((p) => isMod || !decisions.get(p.id)?.hidden));
+
+  $effect(() => {
+    decisions = new Map();
+    return watchModeration(relays, MODERATORS, (d) => (decisions = d));
+  });
+
+  async function toggleHidden(id: string) {
+    if (!signer) return;
+    const current = decisions.get(id);
+    try {
+      await publishModeration(relays, signer, id, !current?.hidden, current?.at);
+      status = '';
+    } catch (err) {
+      status = (err as Error).message;
+      alert(status);
+    }
+  }
 
   function parseRelays(text: string): string[] {
     return text.split(/\s+/).filter((u) => /^wss?:\/\//.test(u));
@@ -70,6 +92,7 @@
 
   {#if signer}
     <p>Signed in as {signer.pubkey.slice(0, 8)} <button onclick={signOut}>Sign out</button></p>
+    <details><summary>Your public key (safe to share)</summary><code>{signer.pubkey}</code></details>
     {#if signer.backup}
       <details><summary>Back up your secret key (never share it)</summary><code>{signer.backup}</code></details>
     {/if}
@@ -93,16 +116,20 @@
     <button onclick={() => (relays = parseRelays(relayText))}>Apply</button>
   </details>
 
-  {#each posts as post (post.id)}
+  {#each visiblePosts as post (post.id)}
     <article>
       <h2>{titleOf(post)}</h2>
+      {#if isMod}
+        {#if decisions.get(post.id)?.hidden}<strong>Hidden from others</strong>{/if}
+        <button onclick={() => toggleHidden(post.id)}>{decisions.get(post.id)?.hidden ? 'Unhide' : 'Hide'}</button>
+      {/if}
       <small>{post.pubkey.slice(0, 8)} · {new Date(post.created_at * 1000).toLocaleString()}</small>
       <p>{post.content}</p>
       <button onclick={() => (openId = openId === post.id ? '' : post.id)}>
         {openId === post.id ? 'Hide comments' : 'Comments'}
       </button>
       {#if openId === post.id}
-        <Thread {post} {relays} {signer} />
+        <Thread {post} {relays} {signer} {decisions} {isMod} {toggleHidden} />
       {/if}
     </article>
   {:else}
@@ -113,6 +140,7 @@
 <style>
   main { max-width: 40rem; margin: 0 auto; padding: 1rem; font-family: system-ui, sans-serif; }
   input, textarea { display: block; width: 100%; box-sizing: border-box; margin: 0.5rem 0; padding: 0.5rem; }
-  article { border-top: 1px solid #ccc; overflow-wrap: anywhere; }
+  article, code { overflow-wrap: anywhere; }
+  article { border-top: 1px solid #ccc; }
   article p { white-space: pre-wrap; }
 </style>

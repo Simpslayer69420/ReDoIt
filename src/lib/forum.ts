@@ -4,6 +4,8 @@ import type { Signer } from './auth';
 
 const THREAD = 11; // NIP-7D thread
 const COMMENT = 1111; // NIP-22 comment
+const LABEL = 1985; // NIP-32 label, used for moderation
+const MOD = 'nostrforum.mod';
 const pool = new SimplePool();
 
 export function watchPosts(relays: string[], community: string, onPost: (e: Event) => void): () => void {
@@ -11,8 +13,10 @@ export function watchPosts(relays: string[], community: string, onPost: (e: Even
   return () => sub.close();
 }
 
-async function send(relays: string[], signer: Signer, template: Omit<EventTemplate, 'created_at'>): Promise<number> {
-  const event = await signer.sign({ ...template, created_at: Math.floor(Date.now() / 1000) });
+async function send(relays: string[], signer: Signer, template: Omit<EventTemplate, 'created_at'>, after = 0): Promise<number> {
+  // `after` makes sure a newer decision always has a later timestamp than the one it replaces.
+  const created_at = Math.max(Math.floor(Date.now() / 1000), after + 1);
+  const event = await signer.sign({ ...template, created_at });
   const results = await Promise.allSettled(pool.publish(relays, event));
   const ok = results.filter(
     (r) => r.status === 'fulfilled' && !String(r.value).startsWith('connection failure'),
@@ -44,4 +48,37 @@ export function publishComment(
     ],
     content: text,
   });
+}
+
+export interface Decision { hidden: boolean; at: number }
+
+// Reports the newest moderator decision for each post or comment.
+export function watchModeration(
+  relays: string[], moderators: string[], onChange: (decisions: Map<string, Decision>) => void,
+): () => void {
+  if (moderators.length === 0) return () => {};
+  const decisions = new Map<string, Decision>();
+  const sub = pool.subscribeMany(relays, { kinds: [LABEL], authors: moderators, '#L': [MOD] }, {
+    onevent: (e) => {
+      // Never trust a relay to have applied the author filter.
+      if (!moderators.includes(e.pubkey)) return;
+      const target = e.tags.find((t) => t[0] === 'e')?.[1];
+      const action = e.tags.find((t) => t[0] === 'l' && t[2] === MOD)?.[1];
+      if (!target || (action !== 'hide' && action !== 'show')) return;
+      if ((decisions.get(target)?.at ?? 0) >= e.created_at) return;
+      decisions.set(target, { hidden: action === 'hide', at: e.created_at });
+      onChange(new Map(decisions));
+    },
+  });
+  return () => sub.close();
+}
+
+export function publishModeration(
+  relays: string[], signer: Signer, targetId: string, hide: boolean, after = 0,
+): Promise<number> {
+  return send(relays, signer, {
+    kind: LABEL,
+    tags: [['L', MOD], ['l', hide ? 'hide' : 'show', MOD], ['e', targetId]],
+    content: '',
+  }, after);
 }

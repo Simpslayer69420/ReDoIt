@@ -1,9 +1,16 @@
 <script lang="ts">
   import type { Event } from 'nostr-tools/pure';
   import type { Signer } from './lib/auth';
-  import { watchComments, publishComment } from './lib/forum';
+  import { watchComments, publishComment, type Decision } from './lib/forum';
 
-  let { post, relays, signer }: { post: Event; relays: string[]; signer: Signer | null } = $props();
+  let { post, relays, signer, decisions, isMod, toggleHidden }: {
+    post: Event;
+    relays: string[];
+    signer: Signer | null;
+    decisions: Map<string, Decision>;
+    isMod: boolean;
+    toggleHidden: (id: string) => void;
+  } = $props();
 
   let comments = $state.raw<Event[]>([]);
   let replyTo = $state(''); // '' means replying to the post itself
@@ -66,7 +73,15 @@
   {#each children.get(parentId) ?? [] as c (c.id)}
     <div class="comment">
       <small>{c.pubkey.slice(0, 8)} · {new Date(c.created_at * 1000).toLocaleString()}</small>
-      <p>{c.content}</p>
+      {#if decisions.get(c.id)?.hidden && !isMod}
+        <p><em>[removed by moderator]</em></p>
+      {:else}
+        {#if decisions.get(c.id)?.hidden}<strong>Hidden from others</strong>{/if}
+        <p>{c.content}</p>
+      {/if}
+      {#if isMod}
+        <button onclick={() => toggleHidden(c.id)}>{decisions.get(c.id)?.hidden ? 'Unhide' : 'Hide'}</button>
+      {/if}
       {#if signer}
         {#if replyTo === c.id}
           {@render form()}
