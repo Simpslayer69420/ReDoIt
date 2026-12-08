@@ -1,6 +1,8 @@
 import { SimplePool } from 'nostr-tools/pool';
 import type { Event, EventTemplate, UnsignedEvent } from 'nostr-tools/pure';
 import { getPow } from 'nostr-tools/nip13';
+import { matchFilter, type Filter } from 'nostr-tools/filter';
+import { save, allSaved } from './store';
 import type { Signer } from './auth';
 
 const THREAD = 11; // NIP-7D thread
@@ -12,9 +14,37 @@ const VOTE = 7; // NIP-25 reaction
 const VOTE_DIFFICULTY = 16;
 const pool = new SimplePool();
 
+// Shows the saved copy first, then live events from the relays, saving each one.
+function subscribe(relays: string[], filter: Filter, onevent: (e: Event) => void): () => void {
+  let closed = false;
+  allSaved().then((events) => {
+    if (!closed) events.filter((e) => matchFilter(filter, e)).forEach(onevent);
+  });
+  const sub = pool.subscribeMany(relays, filter, {
+    onevent: (e) => {
+      if (!matchFilter(filter, e)) return;
+      save(e);
+      onevent(e);
+    },
+  });
+  return () => { closed = true; sub.close(); };
+}
+
 export function watchPosts(relays: string[], community: string, onPost: (e: Event) => void): () => void {
-  const sub = pool.subscribeMany(relays, { kinds: [THREAD], '#t': [community], limit: 50 }, { onevent: onPost });
-  return () => sub.close();
+  // Also back up comments on every post, not just the ones you open.
+  const closers: (() => void)[] = [];
+  let ids: string[] = [];
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const stop = subscribe(relays, { kinds: [THREAD], '#t': [community], limit: 50 }, (post) => {
+    onPost(post);
+    ids.push(post.id);
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      closers.push(subscribe(relays, { kinds: [COMMENT], '#E': ids }, () => {}));
+      ids = [];
+    }, 500);
+  });
+  return () => { clearTimeout(timer); stop(); closers.forEach((close) => close()); };
 }
 
 async function send(relays: string[], signer: Signer, template: Omit<EventTemplate, 'created_at'>, after = 0): Promise<number> {
@@ -29,6 +59,7 @@ async function deliver(relays: string[], event: Event): Promise<number> {
     (r) => r.status === 'fulfilled' && !String(r.value).startsWith('connection failure'),
   ).length;
   if (ok === 0) throw new Error('No relay accepted it');
+  save(event);
   return ok;
 }
 
@@ -39,8 +70,7 @@ export function publishPost(
 }
 
 export function watchComments(relays: string[], postId: string, onComment: (e: Event) => void): () => void {
-  const sub = pool.subscribeMany(relays, { kinds: [COMMENT], '#E': [postId] }, { onevent: onComment });
-  return () => sub.close();
+  return subscribe(relays, { kinds: [COMMENT], '#E': [postId] }, onComment);
 }
 
 // Uppercase tags point at the post, lowercase tags at the thing being replied to.
@@ -65,19 +95,16 @@ export function watchModeration(
 ): () => void {
   if (moderators.length === 0) return () => {};
   const decisions = new Map<string, Decision>();
-  const sub = pool.subscribeMany(relays, { kinds: [LABEL], authors: moderators, '#L': [MOD] }, {
-    onevent: (e) => {
-      // Never trust a relay to have applied the author filter.
-      if (!moderators.includes(e.pubkey)) return;
-      const target = e.tags.find((t) => t[0] === 'e')?.[1];
-      const action = e.tags.find((t) => t[0] === 'l' && t[2] === MOD)?.[1];
-      if (!target || (action !== 'hide' && action !== 'show')) return;
-      if ((decisions.get(target)?.at ?? 0) >= e.created_at) return;
-      decisions.set(target, { hidden: action === 'hide', at: e.created_at });
-      onChange(new Map(decisions));
-    },
+  return subscribe(relays, { kinds: [LABEL], authors: moderators, '#L': [MOD] }, (e) => {
+    // Never trust a relay to have applied the author filter.
+    if (!moderators.includes(e.pubkey)) return;
+    const target = e.tags.find((t) => t[0] === 'e')?.[1];
+    const action = e.tags.find((t) => t[0] === 'l' && t[2] === MOD)?.[1];
+    if (!target || (action !== 'hide' && action !== 'show')) return;
+    if ((decisions.get(target)?.at ?? 0) >= e.created_at) return;
+    decisions.set(target, { hidden: action === 'hide', at: e.created_at });
+    onChange(new Map(decisions));
   });
-  return () => sub.close();
 }
 
 export function publishModeration(
@@ -95,21 +122,18 @@ export type Votes = Map<string, Map<string, Vote>>; // target id -> voter -> new
 
 export function watchVotes(relays: string[], community: string, onChange: (votes: Votes) => void): () => void {
   const votes: Votes = new Map();
-  const sub = pool.subscribeMany(relays, { kinds: [VOTE], '#t': [community], limit: 500 }, {
-    onevent: (e) => {
-      const target = e.tags.find((t) => t[0] === 'e')?.[1];
-      // The voter must have aimed for the difficulty (not just got lucky) and reached it.
-      const aimed = Number(e.tags.find((t) => t[0] === 'nonce')?.[2] ?? 0);
-      if (!target || aimed < VOTE_DIFFICULTY || getPow(e.id) < VOTE_DIFFICULTY) return;
-      if (e.content !== '+' && e.content !== '-' && e.content !== '0') return;
-      const voters = votes.get(target) ?? new Map<string, Vote>();
-      if ((voters.get(e.pubkey)?.at ?? 0) >= e.created_at) return;
-      voters.set(e.pubkey, { value: e.content === '+' ? 1 : e.content === '-' ? -1 : 0, at: e.created_at });
-      votes.set(target, voters);
-      onChange(new Map(votes));
-    },
+  return subscribe(relays, { kinds: [VOTE], '#t': [community], limit: 500 }, (e) => {
+    const target = e.tags.find((t) => t[0] === 'e')?.[1];
+    // The voter must have aimed for the difficulty (not just got lucky) and reached it.
+    const aimed = Number(e.tags.find((t) => t[0] === 'nonce')?.[2] ?? 0);
+    if (!target || aimed < VOTE_DIFFICULTY || getPow(e.id) < VOTE_DIFFICULTY) return;
+    if (e.content !== '+' && e.content !== '-' && e.content !== '0') return;
+    const voters = votes.get(target) ?? new Map<string, Vote>();
+    if ((voters.get(e.pubkey)?.at ?? 0) >= e.created_at) return;
+    voters.set(e.pubkey, { value: e.content === '+' ? 1 : e.content === '-' ? -1 : 0, at: e.created_at });
+    votes.set(target, voters);
+    onChange(new Map(votes));
   });
-  return () => sub.close();
 }
 
 export const score = (votes: Votes, id: string): number =>
@@ -138,4 +162,22 @@ export async function publishVote(
   const { kind, created_at, tags, content } = mined;
   const event = await signer.sign({ kind, created_at, tags, content });
   return deliver(relays, event);
+}
+
+export async function restore(
+  relays: string[], skip: Set<string>, onProgress: (done: number, total: number, accepted: number) => void,
+): Promise<void> {
+  const events = (await allSaved()).filter((e) => !skip.has(e.id));
+  let accepted = 0;
+  onProgress(0, events.length, 0);
+  for (const [i, event] of events.entries()) {
+    try {
+      await deliver(relays, event);
+      accepted++;
+    } catch {
+      // Rejected by every relay; carry on with the rest.
+    }
+    onProgress(i + 1, events.length, accepted);
+    await new Promise((r) => setTimeout(r, 200)); // go easy on rate limits
+  }
 }

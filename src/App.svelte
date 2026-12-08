@@ -3,7 +3,7 @@
   import { extensionSigner, createKey, importKey, savedSigner, forgetKey, type Signer } from './lib/auth';
   import { watchPosts, publishPost, watchModeration, publishModeration, watchVotes, publishVote, score, type Decision, type Votes } from './lib/forum';
   import Thread from './Thread.svelte';
-
+  import Backup from './Backup.svelte';
   const COMMUNITY = 'nostrforumtest'; // change to something of your own (lowercase)
   const MODERATORS: string[] = []; // paste public keys here, e.g. ['3bf0c6...']
 
@@ -144,6 +144,7 @@
     <summary>Relays</summary>
     <textarea bind:value={relayText}></textarea>
     <button onclick={() => (relays = parseRelays(relayText))}>Apply</button>
+    <Backup {relays} {decisions} />
   </details>
 
   {#each visiblePosts as post (post.id)}
