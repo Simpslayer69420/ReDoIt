@@ -1,0 +1,110 @@
+<script lang="ts">
+  import type { Event } from 'nostr-tools/pure';
+  import { extensionSigner, createKey, importKey, savedSigner, forgetKey, type Signer } from './lib/auth';
+  import { watchPosts, publishPost } from './lib/forum';
+
+  const COMMUNITY = 'nostrforumtest'; // change to something of your own (lowercase)
+
+  let signer = $state.raw<Signer | null>(savedSigner());
+  let relayText = $state('wss://relay.damus.io\nwss://nos.lol');
+  let relays = $state.raw(parseRelays('wss://relay.damus.io\nwss://nos.lol'));
+  let posts = $state.raw<Event[]>([]);
+  let nsec = $state('');
+  let title = $state('');
+  let body = $state('');
+  let status = $state('');
+  let busy = $state(false);
+
+  function parseRelays(text: string): string[] {
+    return text.split(/\s+/).filter((u) => /^wss?:\/\//.test(u));
+  }
+
+  // Resubscribe whenever the relay list changes.
+  $effect(() => {
+    const seen = new Map<string, Event>();
+    posts = [];
+    return watchPosts(relays, COMMUNITY, (e) => {
+      seen.set(e.id, e);
+      posts = [...seen.values()].sort((a, b) => b.created_at - a.created_at);
+    });
+  });
+
+  async function signIn(get: () => Signer | Promise<Signer>) {
+    try {
+      signer = await get();
+      status = '';
+      nsec = '';
+    } catch (err) {
+      status = (err as Error).message;
+    }
+  }
+
+  function signOut() {
+    if (signer?.backup && !confirm('Have you saved your secret key? It cannot be recovered.')) return;
+    forgetKey();
+    signer = null;
+  }
+
+  async function submit(e: SubmitEvent) {
+    e.preventDefault();
+    if (!signer || !title.trim()) return;
+    busy = true;
+    try {
+      const n = await publishPost(relays, COMMUNITY, signer, title.trim(), body);
+      status = `Saved to ${n} of ${relays.length} relays`;
+      title = body = '';
+    } catch (err) {
+      status = (err as Error).message;
+    } finally {
+      busy = false;
+    }
+  }
+
+  const titleOf = (e: Event) => e.tags.find((t) => t[0] === 'title')?.[1] ?? '(untitled)';
+</script>
+
+<main>
+  <h1>t/{COMMUNITY}</h1>
+
+  {#if signer}
+    <p>Signed in as {signer.pubkey.slice(0, 8)} <button onclick={signOut}>Sign out</button></p>
+    {#if signer.backup}
+      <details><summary>Back up your secret key (never share it)</summary><code>{signer.backup}</code></details>
+    {/if}
+    <form onsubmit={submit}>
+      <input bind:value={title} placeholder="Title" />
+      <textarea bind:value={body} placeholder="Text"></textarea>
+      <button disabled={busy}>Post publicly</button>
+    </form>
+  {:else}
+    <button onclick={() => signIn(extensionSigner)}>Use browser extension</button>
+    <button onclick={() => signIn(createKey)}>Create new key</button>
+    <input type="password" bind:value={nsec} placeholder="or paste nsec" />
+    <button onclick={() => signIn(() => importKey(nsec))}>Import</button>
+  {/if}
+
+  <p role="status">{status}</p>
+
+  <details>
+    <summary>Relays</summary>
+    <textarea bind:value={relayText}></textarea>
+    <button onclick={() => (relays = parseRelays(relayText))}>Apply</button>
+  </details>
+
+  {#each posts as post (post.id)}
+    <article>
+      <h2>{titleOf(post)}</h2>
+      <small>{post.pubkey.slice(0, 8)} · {new Date(post.created_at * 1000).toLocaleString()}</small>
+      <p>{post.content}</p>
+    </article>
+  {:else}
+    <p>No posts yet.</p>
+  {/each}
+</main>
+
+<style>
+  main { max-width: 40rem; margin: 0 auto; padding: 1rem; font-family: system-ui, sans-serif; }
+  input, textarea { display: block; width: 100%; box-sizing: border-box; margin: 0.5rem 0; padding: 0.5rem; }
+  article { border-top: 1px solid #ccc; overflow-wrap: anywhere; }
+  article p { white-space: pre-wrap; }
+</style>
