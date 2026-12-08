@@ -2,6 +2,7 @@
   import type { Event } from 'nostr-tools/pure';
   import { extensionSigner, createKey, importKey, savedSigner, forgetKey, type Signer } from './lib/auth';
   import { watchPosts, publishPost } from './lib/forum';
+  import Thread from './Thread.svelte';
 
   const COMMUNITY = 'nostrforumtest'; // change to something of your own (lowercase)
 
@@ -14,6 +15,7 @@
   let body = $state('');
   let status = $state('');
   let busy = $state(false);
+  let openId = $state('');
 
   function parseRelays(text: string): string[] {
     return text.split(/\s+/).filter((u) => /^wss?:\/\//.test(u));
@@ -96,6 +98,12 @@
       <h2>{titleOf(post)}</h2>
       <small>{post.pubkey.slice(0, 8)} · {new Date(post.created_at * 1000).toLocaleString()}</small>
       <p>{post.content}</p>
+      <button onclick={() => (openId = openId === post.id ? '' : post.id)}>
+        {openId === post.id ? 'Hide comments' : 'Comments'}
+      </button>
+      {#if openId === post.id}
+        <Thread {post} {relays} {signer} />
+      {/if}
     </article>
   {:else}
     <p>No posts yet.</p>
