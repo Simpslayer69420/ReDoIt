@@ -4,12 +4,13 @@
   import { watchPosts, publishPost, watchModeration, publishModeration, watchVotes, publishVote, score, type Decision, type Votes } from './lib/forum';
   import Thread from './Thread.svelte';
   import Backup from './Backup.svelte';
-  const COMMUNITY = 'nostrforumtest'; // change to something of your own (lowercase)
-  const MODERATORS: string[] = []; // paste public keys here, e.g. ['3bf0c6...']
-
+  const COMMUNITY: Record<string, string[]> = {
+    communitytest: ['keys'], }; //dict consisting of <community-name(must be lowercase), list[moderator-keys]> 'keys' is a placeholder
   let signer = $state.raw<Signer | null>(savedSigner());
   let relayText = $state('wss://relay.damus.io\nwss://nos.lol');
   let relays = $state.raw(parseRelays('wss://relay.damus.io\nwss://nos.lol'));
+  let currentName = $state(window.location.hash.slice(1) || Object.keys(COMMUNITY)[0]);
+  let moderators = $derived(COMMUNITY[currentName] ?? [])
   let posts = $state.raw<Event[]>([]);
   let nsec = $state('');
   let title = $state('');
@@ -82,7 +83,16 @@
       posts = [...seen.values()].sort((a, b) => b.created_at - a.created_at);
     });
   });
-
+  function switchTo(name:string)
+  {
+    currentName = name
+    window.location.hash = name;
+    openId = ""
+    title = ""
+    body = ""
+    status = ""
+    onclick={() => switchTo(name)};
+  }
   async function signIn(get: () => Signer | Promise<Signer>) {
     try {
       signer = await get();
@@ -119,7 +129,9 @@
 
 <main>
   <h1>t/{COMMUNITY}</h1>
-
+  {#each Object.keys(COMMUNITY) as name}
+    <button onclick={() => (currentName = name)}>{name}</button>
+    {/each}
   {#if signer}
     <p>Signed in as {signer.pubkey.slice(0, 8)} <button onclick={signOut}>Sign out</button></p>
     <details><summary>Your public key (safe to share)</summary><code>{signer.pubkey}</code></details>
