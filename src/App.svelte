@@ -41,10 +41,10 @@
   async function vote(target: Event, value: 1 | -1) {
     if (!signer || mining.has(target.id)) return;
     const current = votes.get(target.id)?.get(signer.pubkey);
-    if (current?.value === value) return;
+    const next = current?.value === value ? 0 : value;
     mining = new Set(mining).add(target.id);
     try {
-      await publishVote(relays, COMMUNITY, signer, target, value, current?.at);
+      await publishVote(relays, COMMUNITY, signer, target, next, current?.at);
     } catch (err) {
       alert((err as Error).message);
     } finally {
