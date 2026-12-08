@@ -90,7 +90,7 @@ export function publishModeration(
   }, after);
 }
 
-export interface Vote { value: 1 | -1; at: number }
+export interface Vote { value: 1 | -1 | 0; at: number } // 0 = vote undone
 export type Votes = Map<string, Map<string, Vote>>; // target id -> voter -> newest vote
 
 export function watchVotes(relays: string[], community: string, onChange: (votes: Votes) => void): () => void {
@@ -101,10 +101,10 @@ export function watchVotes(relays: string[], community: string, onChange: (votes
       // The voter must have aimed for the difficulty (not just got lucky) and reached it.
       const aimed = Number(e.tags.find((t) => t[0] === 'nonce')?.[2] ?? 0);
       if (!target || aimed < VOTE_DIFFICULTY || getPow(e.id) < VOTE_DIFFICULTY) return;
-      if (e.content !== '+' && e.content !== '-') return;
+      if (e.content !== '+' && e.content !== '-' && e.content !== '0') return;
       const voters = votes.get(target) ?? new Map<string, Vote>();
       if ((voters.get(e.pubkey)?.at ?? 0) >= e.created_at) return;
-      voters.set(e.pubkey, { value: e.content === '+' ? 1 : -1, at: e.created_at });
+      voters.set(e.pubkey, { value: e.content === '+' ? 1 : e.content === '-' ? -1 : 0, at: e.created_at });
       votes.set(target, voters);
       onChange(new Map(votes));
     },
@@ -125,14 +125,14 @@ function mine(event: UnsignedEvent): Promise<UnsignedEvent> {
 }
 
 export async function publishVote(
-  relays: string[], community: string, signer: Signer, target: Event, value: 1 | -1, after = 0,
+  relays: string[], community: string, signer: Signer, target: Event, value: 1 | -1 | 0, after = 0,
 ): Promise<number> {
   const mined = await mine({
     pubkey: signer.pubkey,
     kind: VOTE,
     created_at: Math.max(Math.floor(Date.now() / 1000), after + 1),
     tags: [['e', target.id], ['p', target.pubkey], ['k', String(target.kind)], ['t', community]],
-    content: value === 1 ? '+' : '-',
+    content: value === 1 ? '+' : value === -1 ? '-' : '0',
   });
   // Sign exactly what was mined: changing any field would change the id.
   const { kind, created_at, tags, content } = mined;

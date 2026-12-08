@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Event } from 'nostr-tools/pure';
   import { extensionSigner, createKey, importKey, savedSigner, forgetKey, type Signer } from './lib/auth';
-  import { watchPosts, publishPost, watchModeration, publishModeration, type Decision } from './lib/forum';
+  import { watchPosts, publishPost, watchModeration, publishModeration, watchVotes, publishVote, score, type Decision, type Votes } from './lib/forum';
   import Thread from './Thread.svelte';
 
   const COMMUNITY = 'nostrforumtest'; // change to something of your own (lowercase)
@@ -20,7 +20,37 @@
   let decisions = $state.raw(new Map<string, Decision>());
 
   let isMod = $derived(signer !== null && MODERATORS.includes(signer.pubkey));
-  let visiblePosts = $derived(posts.filter((p) => isMod || !decisions.get(p.id)?.hidden));
+  let votes = $state.raw<Votes>(new Map());
+  let mining = $state.raw(new Set<string>());
+
+  // "Hot" ranking: ten times the score is worth about 12.5 hours of freshness.
+  function hot(p: Event): number {
+    const s = score(votes, p.id);
+    return Math.sign(s) * Math.log10(Math.max(Math.abs(s), 1)) + p.created_at / 45000;
+  }
+
+  let visiblePosts = $derived(
+    posts.filter((p) => isMod || !decisions.get(p.id)?.hidden).sort((a, b) => hot(b) - hot(a)),
+  );
+
+  $effect(() => {
+    votes = new Map();
+    return watchVotes(relays, COMMUNITY, (v) => (votes = v));
+  });
+
+  async function vote(target: Event, value: 1 | -1) {
+    if (!signer || mining.has(target.id)) return;
+    const current = votes.get(target.id)?.get(signer.pubkey);
+    if (current?.value === value) return;
+    mining = new Set(mining).add(target.id);
+    try {
+      await publishVote(relays, COMMUNITY, signer, target, value, current?.at);
+    } catch (err) {
+      alert((err as Error).message);
+    } finally {
+      mining = new Set([...mining].filter((id) => id !== target.id));
+    }
+  }
 
   $effect(() => {
     decisions = new Map();
@@ -125,11 +155,19 @@
       {/if}
       <small>{post.pubkey.slice(0, 8)} · {new Date(post.created_at * 1000).toLocaleString()}</small>
       <p>{post.content}</p>
+      <div>
+        <button onclick={() => vote(post, 1)} disabled={!signer || mining.has(post.id)} aria-label="Upvote"
+          aria-pressed={votes.get(post.id)?.get(signer?.pubkey ?? '')?.value === 1}>▲</button>
+        {score(votes, post.id)}
+        <button onclick={() => vote(post, -1)} disabled={!signer || mining.has(post.id)} aria-label="Downvote"
+          aria-pressed={votes.get(post.id)?.get(signer?.pubkey ?? '')?.value === -1}>▼</button>
+        {#if mining.has(post.id)}<small>working…</small>{/if}
+      </div>
       <button onclick={() => (openId = openId === post.id ? '' : post.id)}>
         {openId === post.id ? 'Hide comments' : 'Comments'}
       </button>
       {#if openId === post.id}
-        <Thread {post} {relays} {signer} {decisions} {isMod} {toggleHidden} />
+        <Thread {post} {relays} {signer} {decisions} {isMod} {toggleHidden} {votes} {mining} {vote} />
       {/if}
     </article>
   {:else}
@@ -140,6 +178,7 @@
 <style>
   main { max-width: 40rem; margin: 0 auto; padding: 1rem; font-family: system-ui, sans-serif; }
   input, textarea { display: block; width: 100%; box-sizing: border-box; margin: 0.5rem 0; padding: 0.5rem; }
+  button[aria-pressed='true'] { background: #ff8a3d; }
   article, code { overflow-wrap: anywhere; }
   article { border-top: 1px solid #ccc; }
   article p { white-space: pre-wrap; }
