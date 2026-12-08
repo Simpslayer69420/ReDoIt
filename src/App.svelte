@@ -5,21 +5,15 @@
   import Thread from './Thread.svelte';
   import Backup from './Backup.svelte';
   const COMMUNITY: Record<string, string[]> = {
-<<<<<<< HEAD
-    communitytest: ['keys'], }; //dict consisting of <community-name(must be lowercase), list[moderator-keys]> 'keys' is a placeholder
-=======
     communitytest: ['060f46a96473765cc229642911292703a6999cb1d330ee7db8572430ebd4c0a8'],
     python: ['060f46a96473765cc229642911292703a6999cb1d330ee7db8572430ebd4c0a8'],
     gaming: ['060f46a96473765cc229642911292703a6999cb1d330ee7db8572430ebd4c0a8'],
   }; // change to something of your own (lowercase)
 
 
->>>>>>> 286c089 (add communities)
   let signer = $state.raw<Signer | null>(savedSigner());
   let relayText = $state('wss://relay.damus.io\nwss://nos.lol');
   let relays = $state.raw(parseRelays('wss://relay.damus.io\nwss://nos.lol'));
-  let currentName = $state(window.location.hash.slice(1) || Object.keys(COMMUNITY)[0]);
-  let moderators = $derived(COMMUNITY[currentName] ?? [])
   let posts = $state.raw<Event[]>([]);
   let nsec = $state('');
   let title = $state('');
@@ -93,22 +87,10 @@
       posts = [...seen.values()].sort((a, b) => b.created_at - a.created_at);
     });
   });
-<<<<<<< HEAD
-  function switchTo(name:string)
-  {
-    currentName = name
-    window.location.hash = name;
-    openId = ""
-    title = ""
-    body = ""
-    status = ""
-    onclick={() => switchTo(name)};
-=======
   function switchTo(name: string) {
     currentName = name;
     window.location.hash = name;
     openId = title = body = status = '';
->>>>>>> 286c089 (add communities)
   }
   async function signIn(get: () => Signer | Promise<Signer>) {
     try {
@@ -145,18 +127,11 @@
 </script>
 
 <main>
-<<<<<<< HEAD
-  <h1>t/{COMMUNITY}</h1>
-  {#each Object.keys(COMMUNITY) as name}
-    <button onclick={() => (currentName = name)}>{name}</button>
-    {/each}
-=======
   <h1>t/{currentName}</h1>
   {#each Object.keys(COMMUNITY) as name}
     <button onclick={() => switchTo(name)}>{name}</button>
   {/each}
 
->>>>>>> 286c089 (add communities)
   {#if signer}
     <p>Signed in as {signer.pubkey.slice(0, 8)} <button onclick={signOut}>Sign out</button></p>
     <details><summary>Your public key (safe to share)</summary><code>{signer.pubkey}</code></details>
