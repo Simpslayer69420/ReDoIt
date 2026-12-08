@@ -5,7 +5,16 @@
   import Thread from './Thread.svelte';
   import Backup from './Backup.svelte';
   const COMMUNITY: Record<string, string[]> = {
+<<<<<<< HEAD
     communitytest: ['keys'], }; //dict consisting of <community-name(must be lowercase), list[moderator-keys]> 'keys' is a placeholder
+=======
+    communitytest: ['060f46a96473765cc229642911292703a6999cb1d330ee7db8572430ebd4c0a8'],
+    python: ['060f46a96473765cc229642911292703a6999cb1d330ee7db8572430ebd4c0a8'],
+    gaming: ['060f46a96473765cc229642911292703a6999cb1d330ee7db8572430ebd4c0a8'],
+  }; // change to something of your own (lowercase)
+
+
+>>>>>>> 286c089 (add communities)
   let signer = $state.raw<Signer | null>(savedSigner());
   let relayText = $state('wss://relay.damus.io\nwss://nos.lol');
   let relays = $state.raw(parseRelays('wss://relay.damus.io\nwss://nos.lol'));
@@ -19,8 +28,9 @@
   let busy = $state(false);
   let openId = $state('');
   let decisions = $state.raw(new Map<string, Decision>());
-
-  let isMod = $derived(signer !== null && MODERATORS.includes(signer.pubkey));
+  let currentName = $state(window.location.hash.slice(1) || Object.keys(COMMUNITY)[0]);
+  let moderators = $derived(COMMUNITY[currentName] ?? []);
+  let isMod = $derived(signer !== null && moderators.includes(signer.pubkey));
   let votes = $state.raw<Votes>(new Map());
   let mining = $state.raw(new Set<string>());
 
@@ -36,7 +46,7 @@
 
   $effect(() => {
     votes = new Map();
-    return watchVotes(relays, COMMUNITY, (v) => (votes = v));
+    return watchVotes(relays, currentName, (v) => (votes = v));
   });
 
   async function vote(target: Event, value: 1 | -1) {
@@ -45,7 +55,7 @@
     const next = current?.value === value ? 0 : value;
     mining = new Set(mining).add(target.id);
     try {
-      await publishVote(relays, COMMUNITY, signer, target, next, current?.at);
+      await publishVote(relays, currentName, signer, target, next, current?.at);
     } catch (err) {
       alert((err as Error).message);
     } finally {
@@ -55,7 +65,7 @@
 
   $effect(() => {
     decisions = new Map();
-    return watchModeration(relays, MODERATORS, (d) => (decisions = d));
+    return watchModeration(relays, moderators, (d) => (decisions = d));
   });
 
   async function toggleHidden(id: string) {
@@ -78,11 +88,12 @@
   $effect(() => {
     const seen = new Map<string, Event>();
     posts = [];
-    return watchPosts(relays, COMMUNITY, (e) => {
+    return watchPosts(relays, currentName, (e) => {
       seen.set(e.id, e);
       posts = [...seen.values()].sort((a, b) => b.created_at - a.created_at);
     });
   });
+<<<<<<< HEAD
   function switchTo(name:string)
   {
     currentName = name
@@ -92,6 +103,12 @@
     body = ""
     status = ""
     onclick={() => switchTo(name)};
+=======
+  function switchTo(name: string) {
+    currentName = name;
+    window.location.hash = name;
+    openId = title = body = status = '';
+>>>>>>> 286c089 (add communities)
   }
   async function signIn(get: () => Signer | Promise<Signer>) {
     try {
@@ -114,7 +131,7 @@
     if (!signer || !title.trim()) return;
     busy = true;
     try {
-      const n = await publishPost(relays, COMMUNITY, signer, title.trim(), body);
+      const n = await publishPost(relays, currentName, signer, title.trim(), body);
       status = `Saved to ${n} of ${relays.length} relays`;
       title = body = '';
     } catch (err) {
@@ -128,10 +145,18 @@
 </script>
 
 <main>
+<<<<<<< HEAD
   <h1>t/{COMMUNITY}</h1>
   {#each Object.keys(COMMUNITY) as name}
     <button onclick={() => (currentName = name)}>{name}</button>
     {/each}
+=======
+  <h1>t/{currentName}</h1>
+  {#each Object.keys(COMMUNITY) as name}
+    <button onclick={() => switchTo(name)}>{name}</button>
+  {/each}
+
+>>>>>>> 286c089 (add communities)
   {#if signer}
     <p>Signed in as {signer.pubkey.slice(0, 8)} <button onclick={signOut}>Sign out</button></p>
     <details><summary>Your public key (safe to share)</summary><code>{signer.pubkey}</code></details>
