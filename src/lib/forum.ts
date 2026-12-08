@@ -1,11 +1,15 @@
 import { SimplePool } from 'nostr-tools/pool';
-import type { Event, EventTemplate } from 'nostr-tools/pure';
+import type { Event, EventTemplate, UnsignedEvent } from 'nostr-tools/pure';
+import { getPow } from 'nostr-tools/nip13';
 import type { Signer } from './auth';
 
 const THREAD = 11; // NIP-7D thread
 const COMMENT = 1111; // NIP-22 comment
 const LABEL = 1985; // NIP-32 label, used for moderation
 const MOD = 'nostrforum.mod';
+const VOTE = 7; // NIP-25 reaction
+// Leading zero bits a vote's id needs (NIP-13). Each extra bit doubles the average work.
+const VOTE_DIFFICULTY = 16;
 const pool = new SimplePool();
 
 export function watchPosts(relays: string[], community: string, onPost: (e: Event) => void): () => void {
@@ -16,7 +20,10 @@ export function watchPosts(relays: string[], community: string, onPost: (e: Even
 async function send(relays: string[], signer: Signer, template: Omit<EventTemplate, 'created_at'>, after = 0): Promise<number> {
   // `after` makes sure a newer decision always has a later timestamp than the one it replaces.
   const created_at = Math.max(Math.floor(Date.now() / 1000), after + 1);
-  const event = await signer.sign({ ...template, created_at });
+  return deliver(relays, await signer.sign({ ...template, created_at }));
+}
+
+async function deliver(relays: string[], event: Event): Promise<number> {
   const results = await Promise.allSettled(pool.publish(relays, event));
   const ok = results.filter(
     (r) => r.status === 'fulfilled' && !String(r.value).startsWith('connection failure'),
@@ -81,4 +88,54 @@ export function publishModeration(
     tags: [['L', MOD], ['l', hide ? 'hide' : 'show', MOD], ['e', targetId]],
     content: '',
   }, after);
+}
+
+export interface Vote { value: 1 | -1; at: number }
+export type Votes = Map<string, Map<string, Vote>>; // target id -> voter -> newest vote
+
+export function watchVotes(relays: string[], community: string, onChange: (votes: Votes) => void): () => void {
+  const votes: Votes = new Map();
+  const sub = pool.subscribeMany(relays, { kinds: [VOTE], '#t': [community], limit: 500 }, {
+    onevent: (e) => {
+      const target = e.tags.find((t) => t[0] === 'e')?.[1];
+      // The voter must have aimed for the difficulty (not just got lucky) and reached it.
+      const aimed = Number(e.tags.find((t) => t[0] === 'nonce')?.[2] ?? 0);
+      if (!target || aimed < VOTE_DIFFICULTY || getPow(e.id) < VOTE_DIFFICULTY) return;
+      if (e.content !== '+' && e.content !== '-') return;
+      const voters = votes.get(target) ?? new Map<string, Vote>();
+      if ((voters.get(e.pubkey)?.at ?? 0) >= e.created_at) return;
+      voters.set(e.pubkey, { value: e.content === '+' ? 1 : -1, at: e.created_at });
+      votes.set(target, voters);
+      onChange(new Map(votes));
+    },
+  });
+  return () => sub.close();
+}
+
+export const score = (votes: Votes, id: string): number =>
+  [...(votes.get(id)?.values() ?? [])].reduce((sum, v) => sum + v.value, 0);
+
+function mine(event: UnsignedEvent): Promise<UnsignedEvent> {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL('./pow.worker.ts', import.meta.url), { type: 'module' });
+    worker.onmessage = (e: MessageEvent<UnsignedEvent>) => { worker.terminate(); resolve(e.data); };
+    worker.onerror = () => { worker.terminate(); reject(new Error('Proof-of-work failed')); };
+    worker.postMessage({ event, difficulty: VOTE_DIFFICULTY });
+  });
+}
+
+export async function publishVote(
+  relays: string[], community: string, signer: Signer, target: Event, value: 1 | -1, after = 0,
+): Promise<number> {
+  const mined = await mine({
+    pubkey: signer.pubkey,
+    kind: VOTE,
+    created_at: Math.max(Math.floor(Date.now() / 1000), after + 1),
+    tags: [['e', target.id], ['p', target.pubkey], ['k', String(target.kind)], ['t', community]],
+    content: value === 1 ? '+' : '-',
+  });
+  // Sign exactly what was mined: changing any field would change the id.
+  const { kind, created_at, tags, content } = mined;
+  const event = await signer.sign({ kind, created_at, tags, content });
+  return deliver(relays, event);
 }

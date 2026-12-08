@@ -1,15 +1,18 @@
 <script lang="ts">
   import type { Event } from 'nostr-tools/pure';
   import type { Signer } from './lib/auth';
-  import { watchComments, publishComment, type Decision } from './lib/forum';
+  import { watchComments, publishComment, score, type Decision, type Votes } from './lib/forum';
 
-  let { post, relays, signer, decisions, isMod, toggleHidden }: {
+  let { post, relays, signer, decisions, isMod, toggleHidden, votes, mining, vote }: {
     post: Event;
     relays: string[];
     signer: Signer | null;
     decisions: Map<string, Decision>;
     isMod: boolean;
     toggleHidden: (id: string) => void;
+    votes: Votes;
+    mining: Set<string>;
+    vote: (target: Event, value: 1 | -1) => void;
   } = $props();
 
   let comments = $state.raw<Event[]>([]);
@@ -70,7 +73,7 @@
 {/snippet}
 
 {#snippet branch(parentId: string)}
-  {#each children.get(parentId) ?? [] as c (c.id)}
+  {#each [...(children.get(parentId) ?? [])].sort((a, b) => score(votes, b.id) - score(votes, a.id)) as c (c.id)}
     <div class="comment">
       <small>{c.pubkey.slice(0, 8)} · {new Date(c.created_at * 1000).toLocaleString()}</small>
       {#if decisions.get(c.id)?.hidden && !isMod}
@@ -79,6 +82,14 @@
         {#if decisions.get(c.id)?.hidden}<strong>Hidden from others</strong>{/if}
         <p>{c.content}</p>
       {/if}
+      <div>
+        <button onclick={() => vote(c, 1)} disabled={!signer || mining.has(c.id)} aria-label="Upvote"
+          aria-pressed={votes.get(c.id)?.get(signer?.pubkey ?? '')?.value === 1}>▲</button>
+        {score(votes, c.id)}
+        <button onclick={() => vote(c, -1)} disabled={!signer || mining.has(c.id)} aria-label="Downvote"
+          aria-pressed={votes.get(c.id)?.get(signer?.pubkey ?? '')?.value === -1}>▼</button>
+        {#if mining.has(c.id)}<small>working…</small>{/if}
+      </div>
       {#if isMod}
         <button onclick={() => toggleHidden(c.id)}>{decisions.get(c.id)?.hidden ? 'Unhide' : 'Hide'}</button>
       {/if}
@@ -105,6 +116,7 @@
 
 <style>
   .comment { border-left: 2px solid #ccc; padding-left: 0.75rem; margin-top: 0.75rem; }
+  button[aria-pressed='true'] { background: #ff8a3d; }
   p { white-space: pre-wrap; margin: 0.25rem 0; }
   textarea { display: block; width: 100%; box-sizing: border-box; margin: 0.5rem 0; padding: 0.5rem; }
 </style>
