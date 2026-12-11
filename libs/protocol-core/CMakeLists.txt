@@ -1,5 +1,14 @@
 add_library(protocol_core STATIC
     src/version.cpp
+    src/types.cpp
+    src/cbor.cpp
+    src/hash.cpp
+    src/pow.cpp
+    src/wot.cpp
+    src/ranking.cpp
+    src/crypto.cpp
+    src/payload.cpp
+    src/wire.cpp
 )
 add_library(redoit::protocol_core ALIAS protocol_core)
 
@@ -10,6 +19,8 @@ target_include_directories(protocol_core
 
 target_link_libraries(protocol_core
     PRIVATE
+        OpenSSL::Crypto
+        Threads::Threads
         redoit_warnings
     PUBLIC
         redoit_sanitizers
@@ -18,6 +29,10 @@ target_link_libraries(protocol_core
 if(REDOIT_BUILD_TESTS)
     add_executable(protocol_core_tests
         tests/smoke_test.cpp
+        tests/cbor_test.cpp
+        tests/pow_test.cpp
+        tests/wot_ranking_test.cpp
+        tests/wire_crypto_test.cpp
     )
     target_link_libraries(protocol_core_tests
         PRIVATE

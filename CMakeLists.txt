@@ -20,6 +20,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 option(REDOIT_BUILD_TESTS "Build unit and integration tests" ON)
 option(REDOIT_BUILD_FUZZERS "Build libFuzzer harnesses (requires Clang)" OFF)
 option(REDOIT_BUILD_APPS "Build native relay and CLI applications" ON)
+option(REDOIT_BUILD_DESKTOP "Build Qt 6 desktop client if Qt6 Widgets is available" ON)
 option(REDOIT_BUILD_WASM "Build Emscripten WASM bindings" OFF)
 option(REDOIT_ENABLE_ASAN "Enable AddressSanitizer" OFF)
 option(REDOIT_ENABLE_UBSAN "Enable UndefinedBehaviorSanitizer" OFF)
@@ -38,13 +39,24 @@ if(REDOIT_BUILD_TESTS)
 endif()
 
 # Core libraries
+find_package(OpenSSL REQUIRED)
+find_package(Threads REQUIRED)
 add_subdirectory(libs/protocol-core)
 add_subdirectory(libs/sync)
 
 # Native applications
 if(REDOIT_BUILD_APPS AND NOT EMSCRIPTEN)
+    find_package(SQLite3 REQUIRED)
     add_subdirectory(apps/relay)
     add_subdirectory(apps/cli-client)
+    if(REDOIT_BUILD_DESKTOP)
+        find_package(Qt6 COMPONENTS Widgets QUIET)
+        if(Qt6Widgets_FOUND)
+            add_subdirectory(apps/desktop)
+        else()
+            message(STATUS "Qt6 Widgets not found; skipping redoit-desktop")
+        endif()
+    endif()
 endif()
 
 # Browser WASM bindings

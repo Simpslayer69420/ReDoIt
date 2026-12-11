@@ -1,5 +1,8 @@
 add_library(sync STATIC
     src/sync.cpp
+    src/websocket.cpp
+    src/relay_client.cpp
+    src/forum_client.cpp
 )
 add_library(redoit::sync ALIAS sync)
 
@@ -13,12 +16,14 @@ target_link_libraries(sync
         redoit::protocol_core
         redoit_sanitizers
     PRIVATE
+        OpenSSL::Crypto
         redoit_warnings
 )
 
 if(REDOIT_BUILD_TESTS)
     add_executable(sync_tests
         tests/smoke_test.cpp
+        tests/websocket_test.cpp
     )
     target_link_libraries(sync_tests
         PRIVATE
