@@ -156,7 +156,7 @@
     <summary>Relays</summary>
     <textarea bind:value={relayText}></textarea>
     <button onclick={() => (relays = parseRelays(relayText))}>Apply</button>
-    <Backup {relays} {decisions} />
+    <Backup {relays} communities={COMMUNITY} />
   </details>
 
   {#each visiblePosts as post (post.id)}
