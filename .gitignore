@@ -1,1 +1,53 @@
+# OS files
 .DS_Store
+Thumbs.db
+
+BUSINESS.md
+
+# Build outputs
+build/
+cmake-build-*/
+out/
+*.o
+*.obj
+*.a
+*.so
+*.dylib
+*.dll
+*.exe
+
+# vcpkg
+vcpkg_installed/
+
+# CMake user presets & compile DB
+CMakeUserPresets.json
+compile_commands.json
+
+# Sanitizers, coverage & libFuzzer artifacts
+crash-*
+leak-*
+timeout-*
+oom-*
+*.profraw
+*.profdata
+*.gcda
+*.gcno
+
+# SQLite runtime files
+*.db
+*.db-wal
+*.db-shm
+*.sqlite*
+
+# Web / WASM / Node outputs
+node_modules/
+dist/
+.vite/
+*.wasm
+*.wasm.map
+
+# Editors / IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
